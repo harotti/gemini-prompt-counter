@@ -1,4 +1,4 @@
-# ✨ Gemini Prompt Counter (Pro / Thinking & Flash)
+# ✨ Gemini Prompt Counter (Hydrogen & Automatyczny)
 
 A lightweight extension for **Chromium-based browsers** (Google Chrome, Microsoft Edge, Brave, Opera) that automatically counts prompts sent in **Google Gemini** (`gemini.google.com`) split by model category and tracks reset countdowns for usage windows.
 
@@ -7,8 +7,8 @@ A lightweight extension for **Chromium-based browsers** (Google Chrome, Microsof
 ## 🚀 Key Features
 
 * **Automatic Active Model Detection:**
-  * 🔵 **Pro / Thinking** — tracks prompts sent using *Pro*, *Thinking*, and *Deep Research* modes.
-  * 🟢 **Flash / Fast** — tracks prompts sent using lightweight and fast model variants (*Flash*, *Fast*).
+  * 🔵 **Hydrogen** — tracks prompts sent using *Pro*, *Thinking*, and *Deep Research* modes.
+  * 🟢 **Automatyczny / Fast** — tracks prompts sent using lightweight and fast model variants (*Automatyczny*, *Fast*).
 * **Two Independent Limit Tiers & Live Timers (`HH:MM:SS`):**
   * **Rolling Window (e.g., 5h):** starts automatically upon sending the first prompt in a given category and resets the counter once the window expires.
   * **Daily Limit:** counts down to midnight (`00:00`) local time and automatically resets daily usage.
@@ -41,7 +41,7 @@ gemini-prompt-counter/
 
 1. Clone the repository or download and extract the ZIP archive to a folder on your drive:
    ```bash
-   git clone https://github.com/YOUR-USERNAME/gemini-prompt-counter.git
+   git clone https://github.com/harotti/gemini-prompt-counter.git
    ```
 2. Open your browser (Chrome / Edge / Brave) and navigate to:
    ```text
@@ -54,8 +54,8 @@ gemini-prompt-counter/
 ## ⚙️ Configuring Limits
 
 Click the gear icon (**`⚙`**) in the toolbar popup or inside the floating widget on Gemini to customize:
-* **Rolling window duration** (in hours, default `5h`) separately for **Pro / Thinking** and **Flash**,
-* **Window prompt limit** (default `50` for Pro and `200` for Flash),
+* **Rolling window duration** (in hours, default `5h`) separately for **Hydrogen** and **Automatyczny**,
+* **Window prompt limit** (default `50` for Pro and `200` for Automatyczny),
 * **Daily limit** reset every day at midnight (`00:00`).
 
 ## 🔒 Privacy & Permissions
