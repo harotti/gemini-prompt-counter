@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini Prompt Counter Pro/Flash (Google AI Plus)",
+  "version": "3.0.0",
+  "description": "Automatycznie wykrywa model w Gemini (Pro/Thinking vs Flash), zlicza prompty i pokazuje licznik zarówno na stronie, jak i na ikonie w pasku Chrome.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://gemini.google.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Google AI Plus — Licznik promptów Gemini",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

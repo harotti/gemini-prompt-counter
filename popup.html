@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <title>Google AI Plus — Licznik Gemini</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      width: 332px;
+      background: #16181d;
+      color: #e3e3e3;
+      font-family: 'Google Sans', Roboto, system-ui, -apple-system, sans-serif;
+      padding: 14px;
+      user-select: none;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f1f3f4;
+    }
+    .badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 6px;
+      max-width: 135px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge.pro {
+      background: rgba(168, 199, 250, 0.16);
+      color: #a8c7fa;
+      border: 1px solid rgba(168, 199, 250, 0.3);
+    }
+    .badge.flash {
+      background: rgba(129, 201, 149, 0.16);
+      color: #81c995;
+      border: 1px solid rgba(129, 201, 149, 0.3);
+    }
+    .icon-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: #bdc1c6;
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-size: 12px;
+    }
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+    }
+    .model-box {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .model-box.active-pro {
+      border-color: rgba(168, 199, 250, 0.42);
+      background: rgba(168, 199, 250, 0.06);
+    }
+    .model-box.active-flash {
+      border-color: rgba(129, 201, 149, 0.42);
+      background: rgba(129, 201, 149, 0.06);
+    }
+    .box-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .box-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f1f3f4;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+    .dot.pro { background: #a8c7fa; box-shadow: 0 0 6px #a8c7fa; }
+    .dot.flash { background: #81c995; box-shadow: 0 0 6px #81c995; }
+    .dot.idle { background: #5f6368; box-shadow: none; }
+    .timer {
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #9aa0a6;
+    }
+    .timer.running-pro { color: #a8c7fa; }
+    .timer.running-flash { color: #81c995; }
+    .stats-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .val-main {
+      font-size: 16px;
+      font-weight: 700;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+    }
+    .val-sub {
+      font-size: 11px;
+      color: #9aa0a6;
+      font-variant-numeric: tabular-nums;
+    }
+    .bar-bg {
+      width: 100%;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 99px;
+      overflow: hidden;
+      margin-top: 7px;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      transition: width 0.2s ease;
+    }
+    .bar-fill.pro { background: linear-gradient(90deg, #4285f4, #a8c7fa); }
+    .bar-fill.flash { background: linear-gradient(90deg, #34a853, #81c995); }
+    .bar-fill.warn { background: linear-gradient(90deg, #f9ab00, #fdd663); }
+    .bar-fill.danger { background: linear-gradient(90deg, #ea4335, #f28b82); }
+    .mini-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .btn-xs {
+      flex: 1;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: #e3e3e3;
+      border-radius: 7px;
+      padding: 4px 6px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .btn-xs:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+    }
+    .footer-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #9aa0a6;
+      margin-top: 2px;
+    }
+    .open-gemini {
+      display: block;
+      width: 100%;
+      margin-top: 10px;
+      padding: 7px 10px;
+      text-align: center;
+      background: rgba(138, 180, 248, 0.14);
+      border: 1px solid rgba(138, 180, 248, 0.3);
+      color: #a8c7fa;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .open-gemini:hover {
+      background: rgba(138, 180, 248, 0.22);
+    }
+    .settings {
+      display: none;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 11px;
+      color: #9aa0a6;
+    }
+    .settings.open {
+      display: block;
+    }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .field label {
+      display: block;
+      font-size: 10px;
+      margin-bottom: 3px;
+    }
+    .field input {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #fff;
+      border-radius: 6px;
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <span class="title">Google AI Plus</span>
+      <span class="badge pro" id="model-badge">Pro / Thinking</span>
+    </div>
+    <button class="icon-btn" id="toggle-settings" title="Ustawienia limitów">⚙ Limity</button>
+  </div>
+
+  <div class="model-box" id="box-pro">
+    <div class="box-head">
+      <span class="box-name">
+        <span class="dot pro" id="dot-pro"></span>
+        <span>Pro / Thinking</span>
+      </span>
+      <span class="timer" id="pro-timer">Okno gotowe</span>
+    </div>
+    <div class="stats-row">
+      <span class="val-main" id="pro-win-val">0 / 50</span>
+      <span class="val-sub" id="pro-day-val">Dzień: 0 / 100</span>
+    </div>
+    <div class="bar-bg"><div class="bar-fill pro" id="pro-bar" style="width:0%"></div></div>
+    <div class="mini-actions">
+      <button class="btn-xs" data-cat="pro" data-act="minus">-1</button>
+      <button class="btn-xs" data-cat="pro" data-act="plus">+1 Pro</button>
+      <button class="btn-xs" data-cat="pro" data-act="reset">Reset okna</button>
+    </div>
+  </div>
+
+  <div class="model-box" id="box-flash">
+    <div class="box-head">
+      <span class="box-name">
+        <span class="dot flash" id="dot-flash"></span>
+        <span>Flash / Szybki</span>
+      </span>
+      <span class="timer" id="flash-timer">Okno gotowe</span>
+    </div>
+    <div class="stats-row">
+      <span class="val-main" id="flash-win-val">0 / 200</span>
+      <span class="val-sub" id="flash-day-val">Dzień: 0 / 500</span>
+    </div>
+    <div class="bar-bg"><div class="bar-fill flash" id="flash-bar" style="width:0%"></div></div>
+    <div class="mini-actions">
+      <button class="btn-xs" data-cat="flash" data-act="minus">-1</button>
+      <button class="btn-xs" data-cat="flash" data-act="plus">+1 Flash</button>
+      <button class="btn-xs" data-cat="flash" data-act="reset">Reset okna</button>
+    </div>
+  </div>
+
+  <div class="footer-bar">
+    <span id="window-info">Okno: 5h</span>
+    <span id="midnight-info">Reset dnia za 00:00:00</span>
+  </div>
+
+  <div class="settings" id="settings-panel">
+    <div class="field">
+      <label>Długość okna (godziny)</label>
+      <input type="number" id="inp-hours" min="1" max="24" value="5" />
+    </div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>Pro — okno</label>
+        <input type="number" id="inp-pro-win" min="1" max="5000" value="50" />
+      </div>
+      <div class="field">
+        <label>Pro — dzień</label>
+        <input type="number" id="inp-pro-day" min="1" max="10000" value="100" />
+      </div>
+      <div class="field">
+        <label>Flash — okno</label>
+        <input type="number" id="inp-flash-win" min="1" max="10000" value="200" />
+      </div>
+      <div class="field">
+        <label>Flash — dzień</label>
+        <input type="number" id="inp-flash-day" min="1" max="50000" value="500" />
+      </div>
+    </div>
+  </div>
+
+  <a class="open-gemini" href="https://gemini.google.com/app" target="_blank" rel="noopener">Otwórz Gemini ↗</a>
+
+  <script src="popup.js"></script>
+</body>
+</html>
