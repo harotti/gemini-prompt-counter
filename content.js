@@ -25,8 +25,8 @@
     dailyDateKey: getTodayKey(),
     totalProAllTime: 0,
     totalFlashAllTime: 0,
-    lastDetectedLabel: 'Pro / Thinking',
-    lastDetectedCategory: 'pro',
+    lastDetectedLabel: 'Hydrogen',
+    lastDetectedCategory: 'pro', // 'pro' (Hydrogen) | 'flash' (Automatyczny)
     collapsed: false
   };
 
@@ -42,7 +42,7 @@
       dailyDateKey: getTodayKey(),
       totalProAllTime: 0,
       totalFlashAllTime: 0,
-      lastDetectedLabel: 'Pro / Thinking',
+      lastDetectedLabel: 'Hydrogen',
       lastDetectedCategory: 'pro',
       collapsed: false
     };
@@ -137,6 +137,11 @@
     return changed;
   }
 
+  /**
+   * Wykrywa wybrany tryb w interfejsie Gemini:
+   * - 'pro' (niebieska pula): Hydrogen / Pro / Thinking / Myślący / Deep Research
+   * - 'flash' (zielona pula): Automatyczny / Auto / Flash / Szybki
+   */
   function detectModelInfo() {
     const selectors = [
       '[data-test-id="bard-mode-menu-button"]',
@@ -145,6 +150,7 @@
       '[class*="mode-switcher"] button',
       '[class*="model-selector"] button',
       'button[aria-haspopup="menu"][aria-label*="model" i]',
+      'button[aria-haspopup="menu"][aria-label*="tryb" i]',
       'button[aria-haspopup="listbox"]'
     ];
 
@@ -153,18 +159,24 @@
       const el = document.querySelector(sel);
       if (el) {
         const txt = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
-        if (txt && txt.length > 0 && txt.length <= 42) {
+        if (txt && txt.length > 0 && txt.length <= 48) {
           rawLabel = txt;
           break;
         }
       }
     }
 
+    // Fallback: przeszukanie przycisków w górnym pasku oraz w okolicy pola wpisywania
     if (!rawLabel) {
-      const headerBtns = document.querySelectorAll('header button, top-bar-actions button, [class*="top-bar"] button');
-      for (const btn of headerBtns) {
+      const candidateBtns = document.querySelectorAll(
+        'header button, top-bar-actions button, [class*="top-bar"] button, [class*="input-area"] button, rich-textarea ~ * button'
+      );
+      for (const btn of candidateBtns) {
         const txt = (btn.innerText || '').trim().replace(/\s+/g, ' ');
-        if (/\b(pro|thinking|flash|myślący|myslacy|szybki|deep research|2\.0|2\.5|3\.0)\b/i.test(txt) && txt.length <= 42) {
+        if (
+          /\b(hydrogen|automatyczny|auto|automatic|pro|thinking|flash|myślący|myslacy|szybki|deep research|2\.0|2\.5|3\.0)\b/i.test(txt) &&
+          txt.length <= 48
+        ) {
           rawLabel = txt;
           break;
         }
@@ -179,17 +191,24 @@
     const combined = `${rawLabel} ${activeToolText}`.toLowerCase();
 
     let category = state.lastDetectedCategory || 'pro';
-    if (/\b(flash|szybki|fast|lite)\b/i.test(combined) && !/\b(pro|thinking|myślący|myslacy|deep research)\b/i.test(combined)) {
+    const isProPattern = /\b(hydrogen|pro|thinking|myślący|myslacy|deep research|reasoning)\b/i.test(combined);
+    const isAutoOrFlashPattern = /\b(automatyczny|auto|automatic|flash|szybki|fast|lite)\b/i.test(combined);
+
+    if (isAutoOrFlashPattern && !isProPattern) {
       category = 'flash';
-    } else if (/\b(pro|thinking|myślący|myslacy|deep research|reasoning)\b/i.test(combined)) {
+    } else if (isProPattern) {
       category = 'pro';
     }
 
-    const displayLabel = rawLabel
-      ? rawLabel.replace(/^(model|wybierz model)\s*:?\s*/i, '').trim()
+    const cleanedRaw = rawLabel
+      ? rawLabel.replace(/^(model|tryb|wybierz model|wybierz tryb)\s*:?\s*/i, '').trim()
+      : '';
+
+    const displayLabel = cleanedRaw
+      ? cleanedRaw
       : category === 'flash'
-      ? 'Flash'
-      : 'Pro / Thinking';
+      ? 'Automatyczny'
+      : 'Hydrogen';
 
     const prevCat = state.lastDetectedCategory;
     const prevLbl = state.lastDetectedLabel;
@@ -601,12 +620,12 @@
       <div class="header">
         <div class="title-wrap full-header-items">
           <span class="title">AI Plus</span>
-          <span class="badge pro" id="model-badge">Pro / Thinking</span>
+          <span class="badge pro" id="model-badge">Hydrogen</span>
         </div>
 
         <div class="mini-summary" id="mini-summary">
           <span class="dot pro" id="mini-dot"></span>
-          <span id="mini-text">Pro: 0/50 · Flash: 0/200</span>
+          <span id="mini-text">Hydrogen: 0/50 · Auto: 0/200</span>
         </div>
 
         <div class="full-header-items" style="display:flex; gap:2px;">
@@ -620,7 +639,7 @@
           <div class="box-head">
             <span class="box-name">
               <span class="dot pro" id="dot-pro"></span>
-              <span>Pro / Thinking</span>
+              <span>Hydrogen</span>
             </span>
             <span class="timer" id="pro-timer">Okno gotowe</span>
           </div>
@@ -631,7 +650,7 @@
           <div class="bar-bg"><div class="bar-fill pro" id="pro-bar" style="width:0%"></div></div>
           <div class="mini-actions">
             <button class="btn-xs" data-cat="pro" data-act="minus">-1</button>
-            <button class="btn-xs" data-cat="pro" data-act="plus">+1 Pro</button>
+            <button class="btn-xs" data-cat="pro" data-act="plus">+1 Hydrogen</button>
             <button class="btn-xs" data-cat="pro" data-act="reset">Reset okna</button>
           </div>
         </div>
@@ -640,7 +659,7 @@
           <div class="box-head">
             <span class="box-name">
               <span class="dot flash" id="dot-flash"></span>
-              <span>Flash / Szybki</span>
+              <span>Automatyczny</span>
             </span>
             <span class="timer" id="flash-timer">Okno gotowe</span>
           </div>
@@ -651,7 +670,7 @@
           <div class="bar-bg"><div class="bar-fill flash" id="flash-bar" style="width:0%"></div></div>
           <div class="mini-actions">
             <button class="btn-xs" data-cat="flash" data-act="minus">-1</button>
-            <button class="btn-xs" data-cat="flash" data-act="plus">+1 Flash</button>
+            <button class="btn-xs" data-cat="flash" data-act="plus">+1 Auto</button>
             <button class="btn-xs" data-cat="flash" data-act="reset">Reset okna</button>
           </div>
         </div>
@@ -668,19 +687,19 @@
           </div>
           <div class="settings-grid">
             <div class="field">
-              <label>Pro — okno</label>
+              <label>Hydrogen — okno</label>
               <input type="number" id="inp-pro-win" min="1" max="5000" value="50" />
             </div>
             <div class="field">
-              <label>Pro — dzień</label>
+              <label>Hydrogen — dzień</label>
               <input type="number" id="inp-pro-day" min="1" max="10000" value="100" />
             </div>
             <div class="field">
-              <label>Flash — okno</label>
+              <label>Automatyczny — okno</label>
               <input type="number" id="inp-flash-win" min="1" max="10000" value="200" />
             </div>
             <div class="field">
-              <label>Flash — dzień</label>
+              <label>Automatyczny — dzień</label>
               <input type="number" id="inp-flash-day" min="1" max="50000" value="500" />
             </div>
           </div>
@@ -742,7 +761,7 @@
     $('midnight-info').textContent = `Reset dnia za ${formatDuration(getMsUntilMidnight())}`;
 
     $('mini-dot').className = `dot ${detected.category}`;
-    $('mini-text').textContent = `Pro ${state.pro.windowUsed}/${state.pro.windowLimit} · Flash ${state.flash.windowUsed}/${state.flash.windowLimit}`;
+    $('mini-text').textContent = `Hydrogen ${state.pro.windowUsed}/${state.pro.windowLimit} · Auto ${state.flash.windowUsed}/${state.flash.windowLimit}`;
   }
 
   $('toggle-collapse').addEventListener('click', (e) => {
