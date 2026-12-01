@@ -13,14 +13,18 @@
       dailyLimit: 100,
       windowUsed: 0,
       windowEndsAt: null,
-      dailyUsed: 0
+      dailyUsed: 0,
+      lockedUntil: null,
+      lockReason: ''
     },
     flash: {
       windowLimit: 200,
       dailyLimit: 500,
       windowUsed: 0,
       windowEndsAt: null,
-      dailyUsed: 0
+      dailyUsed: 0,
+      lockedUntil: null,
+      lockReason: ''
     },
     dailyDateKey: getTodayKey(),
     totalProAllTime: 0,
@@ -33,6 +37,10 @@
   let state = cloneDefaultState();
   let lastCountedAt = 0;
   let lastPromptFingerprint = '';
+  let lastLockToastAt = 0;
+
+  // Szacunkowy budżet kontekstu w jednym wątku (znaki) dla wskaźnika zapełnienia kontekstu
+  const CONTEXT_BUDGET_CHARS = 160000; // ~40k tokenów typowej sesji konsumenckiej
 
   function cloneDefaultState() {
     return {
@@ -129,12 +137,62 @@
         state[cat].windowUsed = 0;
         changed = true;
       }
+      if (state[cat].lockedUntil && now >= state[cat].lockedUntil) {
+        state[cat].lockedUntil = null;
+        state[cat].lockReason = '';
+        changed = true;
+      }
     }
 
     if (changed && shouldSave) {
       saveState();
     }
     return changed;
+  }
+
+  /**
+   * Analizuje długość bieżącego wątku na podstawie wiadomości użytkownika i odpowiedzi modelu w DOM
+   * oraz wylicza wagę pojedynczego zapytania (1x - 4x) wynikającą z rosnącego kontekstu.
+   */
+  function analyzeThreadContext() {
+    const userTurns = document.querySelectorAll('user-query, [data-test-id="user-query"]');
+    const modelTurns = document.querySelectorAll('model-response, [data-test-id="model-response"]');
+
+    let totalChars = 0;
+    userTurns.forEach((el) => {
+      totalChars += (el.innerText || '').length;
+    });
+    modelTurns.forEach((el) => {
+      totalChars += (el.innerText || '').length;
+    });
+
+    const turnsCount = userTurns.length;
+    const estTokens = Math.round(totalChars / 3.8);
+
+    // Mnożnik kosztu kolejnego promptu przy rosnącym kontekście rozmowy
+    let weight = 1.0;
+    let level = 'low'; // 'low' | 'mid' | 'high'
+    if (totalChars >= 120000 || turnsCount >= 22) {
+      weight = 3.0;
+      level = 'high';
+    } else if (totalChars >= 65000 || turnsCount >= 14) {
+      weight = 2.0;
+      level = 'high';
+    } else if (totalChars >= 25000 || turnsCount >= 7) {
+      weight = 1.5;
+      level = 'mid';
+    }
+
+    const pct = Math.min(100, Math.round((totalChars / CONTEXT_BUDGET_CHARS) * 100));
+
+    return {
+      turns: turnsCount,
+      chars: totalChars,
+      estTokens,
+      weight,
+      level,
+      pct
+    };
   }
 
   /**
@@ -166,7 +224,6 @@
       }
     }
 
-    // Fallback: przeszukanie przycisków w górnym pasku oraz w okolicy pola wpisywania
     if (!rawLabel) {
       const candidateBtns = document.querySelectorAll(
         'header button, top-bar-actions button, [class*="top-bar"] button, [class*="input-area"] button, rich-textarea ~ * button'
@@ -225,6 +282,98 @@
     };
   }
 
+  /**
+   * Parsuje godzinę lub czas względny z komunikatu blokady Google (np. "do 18:30", "until 6:30 PM", "za 2 godz. 15 min").
+   */
+  function parseResetTimestampFromText(text) {
+    const now = new Date();
+
+    // 1. Format "za X godz. Y min" / "in X hours Y minutes"
+    const relMatch = text.match(/(?:za|in)\s+(?:(\d+)\s*(?:godz\.?|h|hours?))?\s*(?:(\d+)\s*(?:min\.?|m|minutes?))?/i);
+    if (relMatch && (relMatch[1] || relMatch[2])) {
+      const addH = parseInt(relMatch[1] || '0', 10);
+      const addM = parseInt(relMatch[2] || '0', 10);
+      if (addH > 0 || addM > 0) {
+        return now.getTime() + (addH * 60 + addM) * 60 * 1000;
+      }
+    }
+
+    // 2. Format "do 18:30" / "o 18:30" / "until 18:30" / "until 6:30 PM"
+    const timeMatch = text.match(/(?:do|o|until|at)\s+(\d{1,2})[:.](\d{2})\s*(am|pm)?/i);
+    if (timeMatch) {
+      let hours = parseInt(timeMatch[1], 10);
+      const minutes = parseInt(timeMatch[2], 10);
+      const meridiem = (timeMatch[3] || '').toLowerCase();
+
+      if (meridiem === 'pm' && hours < 12) hours += 12;
+      if (meridiem === 'am' && hours === 12) hours = 0;
+
+      if (hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+        const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
+        if (target.getTime() <= now.getTime()) {
+          target.setDate(target.getDate() + 1);
+        }
+        return target.getTime();
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Skanuje banery ostrzegawcze i komunikaty systemowe Gemini pod kątem osiągnięcia limitu zapytań.
+   */
+  function scanForRateLimitBanners() {
+    const now = Date.now();
+    if (now - lastLockToastAt < 8000) return;
+
+    const bannerSelectors = [
+      '[role="alert"]',
+      '[role="status"]',
+      '.mat-mdc-snack-bar-container',
+      '[class*="rate-limit"]',
+      '[class*="quota"]',
+      '[class*="warning-banner"]',
+      '[class*="error-banner"]',
+      'message-set-error',
+      '[data-test-id*="error"]'
+    ];
+
+    const candidates = document.querySelectorAll(bannerSelectors.join(', '));
+    const limitRegex = /(osiągnięto limit|przekroczono limit|wykorzystano limit|limit wiadomości|limit zapytań|spróbuj ponownie|wróć później|you['’]?ve reached|reached your limit|message limit|usage limit|try again later|rate limit)/i;
+
+    for (const el of candidates) {
+      if (!el.offsetParent && el.getAttribute('role') !== 'alert') continue;
+      const txt = (el.innerText || '').trim().replace(/\s+/g, ' ');
+      if (!txt || txt.length < 15 || txt.length > 420) continue;
+
+      if (limitRegex.test(txt)) {
+        const { category } = detectModelInfo();
+        const targetCat = /\b(hydrogen|pro|thinking)\b/i.test(txt)
+          ? 'pro'
+          : /\b(automatyczny|flash)\b/i.test(txt)
+          ? 'flash'
+          : category;
+
+        const bucket = state[targetCat];
+        const parsedReset = parseResetTimestampFromText(txt);
+        const lockEnd = parsedReset || bucket.windowEndsAt || now + state.windowHours * 3600 * 1000;
+
+        const alreadyLocked = bucket.lockedUntil && Math.abs(bucket.lockedUntil - lockEnd) < 60000;
+        if (!alreadyLocked) {
+          bucket.windowUsed = Math.max(bucket.windowUsed, bucket.windowLimit);
+          bucket.windowEndsAt = lockEnd;
+          bucket.lockedUntil = lockEnd;
+          bucket.lockReason = txt.slice(0, 110);
+          lastLockToastAt = now;
+          saveState();
+          render(targetCat);
+        }
+        break;
+      }
+    }
+  }
+
   function recordPrompt(source = 'auto', textHint = '') {
     const now = Date.now();
     const cleanHint = (textHint || '').trim().slice(0, 120);
@@ -266,6 +415,11 @@
     bucket.windowUsed = Math.max(0, bucket.windowUsed + delta);
     bucket.dailyUsed = Math.max(0, bucket.dailyUsed + delta);
 
+    if (delta < 0 && bucket.windowUsed < bucket.windowLimit) {
+      bucket.lockedUntil = null;
+      bucket.lockReason = '';
+    }
+
     if (delta > 0) {
       if (category === 'pro') state.totalProAllTime += delta;
       else state.totalFlashAllTime += delta;
@@ -279,6 +433,8 @@
     if (!state[category]) return;
     state[category].windowUsed = 0;
     state[category].windowEndsAt = null;
+    state[category].lockedUntil = null;
+    state[category].lockReason = '';
     saveState();
     render(null);
   }
@@ -349,9 +505,11 @@
 
   const seenUserNodes = new WeakSet();
   const observer = new MutationObserver((mutations) => {
+    let domChanged = false;
     for (const m of mutations) {
       for (const node of m.addedNodes) {
         if (!(node instanceof HTMLElement)) continue;
+        domChanged = true;
         const userEl = node.matches?.('user-query, [data-test-id="user-query"]')
           ? node
           : node.querySelector?.('user-query, [data-test-id="user-query"]');
@@ -364,6 +522,9 @@
           }
         }
       }
+    }
+    if (domChanged) {
+      scanForRateLimitBanners();
     }
   });
 
@@ -385,7 +546,7 @@
         box-sizing: border-box;
       }
       .card {
-        width: 314px;
+        width: 320px;
         background: rgba(22, 24, 29, 0.95);
         backdrop-filter: blur(14px);
         -webkit-backdrop-filter: blur(14px);
@@ -472,7 +633,7 @@
         border-radius: 12px;
         padding: 9px 10px;
         margin-bottom: 8px;
-        transition: border-color 0.2s;
+        transition: border-color 0.2s, background 0.2s;
       }
       .model-box.active-pro {
         border-color: rgba(168, 199, 250, 0.38);
@@ -481,6 +642,10 @@
       .model-box.active-flash {
         border-color: rgba(129, 201, 149, 0.38);
         background: rgba(129, 201, 149, 0.05);
+      }
+      .model-box.locked {
+        border-color: rgba(242, 139, 130, 0.55);
+        background: rgba(234, 67, 53, 0.09);
       }
       .box-head {
         display: flex;
@@ -496,6 +661,19 @@
         font-weight: 600;
         color: #f1f3f4;
       }
+      .lock-pill {
+        font-size: 9px;
+        font-weight: 700;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: rgba(234, 67, 53, 0.25);
+        color: #f28b82;
+        border: 1px solid rgba(242, 139, 130, 0.4);
+        display: none;
+      }
+      .locked .lock-pill {
+        display: inline-block;
+      }
       .dot {
         width: 7px;
         height: 7px;
@@ -504,6 +682,7 @@
       .dot.pro { background: #a8c7fa; box-shadow: 0 0 6px #a8c7fa; }
       .dot.flash { background: #81c995; box-shadow: 0 0 6px #81c995; }
       .dot.idle { background: #5f6368; box-shadow: none; }
+      .dot.locked { background: #f28b82; box-shadow: 0 0 6px #ea4335; }
       .timer {
         font-size: 11px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -511,6 +690,7 @@
       }
       .timer.running-pro { color: #a8c7fa; }
       .timer.running-flash { color: #81c995; }
+      .timer.running-lock { color: #f28b82; font-weight: 600; }
       .stats-row {
         display: flex;
         justify-content: space-between;
@@ -563,6 +743,38 @@
       .btn-xs:hover {
         background: rgba(255, 255, 255, 0.13);
         color: #fff;
+      }
+      /* Pasek długości bieżącego wątku / kontekstu */
+      .context-box {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 10px;
+        padding: 7px 10px;
+        margin-bottom: 8px;
+      }
+      .context-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 10px;
+        color: #9aa0a6;
+        margin-bottom: 4px;
+      }
+      .context-weight {
+        font-weight: 700;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 9.5px;
+      }
+      .context-weight.low { background: rgba(129, 201, 149, 0.14); color: #81c995; }
+      .context-weight.mid { background: rgba(253, 214, 99, 0.16); color: #fdd663; }
+      .context-weight.high { background: rgba(242, 139, 130, 0.18); color: #f28b82; }
+      .context-hint {
+        font-size: 9.5px;
+        color: #9aa0a6;
+        margin-top: 4px;
+        display: flex;
+        justify-content: space-between;
       }
       .footer-bar {
         display: flex;
@@ -640,6 +852,7 @@
             <span class="box-name">
               <span class="dot pro" id="dot-pro"></span>
               <span>Hydrogen</span>
+              <span class="lock-pill" id="lock-pill-pro">LIMIT</span>
             </span>
             <span class="timer" id="pro-timer">Okno gotowe</span>
           </div>
@@ -660,6 +873,7 @@
             <span class="box-name">
               <span class="dot flash" id="dot-flash"></span>
               <span>Automatyczny</span>
+              <span class="lock-pill" id="lock-pill-flash">LIMIT</span>
             </span>
             <span class="timer" id="flash-timer">Okno gotowe</span>
           </div>
@@ -672,6 +886,18 @@
             <button class="btn-xs" data-cat="flash" data-act="minus">-1</button>
             <button class="btn-xs" data-cat="flash" data-act="plus">+1 Auto</button>
             <button class="btn-xs" data-cat="flash" data-act="reset">Reset okna</button>
+          </div>
+        </div>
+
+        <div class="context-box" id="context-box">
+          <div class="context-top">
+            <span id="context-title">Wątek: 0 tur (~0 tok.)</span>
+            <span class="context-weight low" id="context-weight">Koszt 1.0x</span>
+          </div>
+          <div class="bar-bg" style="margin-top:0;"><div class="bar-fill flash" id="context-bar" style="width:0%"></div></div>
+          <div class="context-hint">
+            <span id="context-advice">Krótki kontekst — niskie zużycie</span>
+            <span id="context-pct">0%</span>
           </div>
         </div>
 
@@ -721,6 +947,7 @@
     reconcileTimers(true);
     const now = Date.now();
     const detected = detectModelInfo();
+    const ctx = analyzeThreadContext();
 
     const card = $('card');
     card.classList.toggle('collapsed', !!state.collapsed);
@@ -736,32 +963,79 @@
     badge.textContent = detected.label;
     badge.className = `badge ${detected.category}`;
 
-    $('box-pro').classList.toggle('active-pro', detected.category === 'pro');
-    $('box-flash').classList.toggle('active-flash', detected.category === 'flash');
-
+    // Render PRO (Hydrogen)
+    const proLocked = !!(state.pro.lockedUntil && state.pro.lockedUntil > now);
     const proActive = !!state.pro.windowEndsAt;
-    $('dot-pro').classList.toggle('idle', !proActive);
+    const boxPro = $('box-pro');
+    boxPro.classList.toggle('active-pro', detected.category === 'pro' && !proLocked);
+    boxPro.classList.toggle('locked', proLocked);
+
+    const dotPro = $('dot-pro');
+    dotPro.className = `dot ${proLocked ? 'locked' : proActive ? 'pro' : 'idle'}`;
+
     const proTimerEl = $('pro-timer');
-    proTimerEl.textContent = proActive ? formatDuration(Math.max(0, state.pro.windowEndsAt - now)) : 'Okno gotowe';
-    proTimerEl.className = `timer ${proActive ? 'running-pro' : ''}`;
+    if (proLocked) {
+      proTimerEl.textContent = `Odblok. za ${formatDuration(state.pro.lockedUntil - now)}`;
+      proTimerEl.className = 'timer running-lock';
+    } else if (proActive) {
+      proTimerEl.textContent = formatDuration(Math.max(0, state.pro.windowEndsAt - now));
+      proTimerEl.className = 'timer running-pro';
+    } else {
+      proTimerEl.textContent = 'Okno gotowe';
+      proTimerEl.className = 'timer';
+    }
+
     $('pro-win-val').textContent = `${state.pro.windowUsed} / ${state.pro.windowLimit}`;
     $('pro-day-val').textContent = `Dzień: ${state.pro.dailyUsed} / ${state.pro.dailyLimit}`;
     updateBar($('pro-bar'), (state.pro.windowUsed / Math.max(1, state.pro.windowLimit)) * 100, 'pro');
 
+    // Render FLASH (Automatyczny)
+    const flashLocked = !!(state.flash.lockedUntil && state.flash.lockedUntil > now);
     const flashActive = !!state.flash.windowEndsAt;
-    $('dot-flash').classList.toggle('idle', !flashActive);
+    const boxFlash = $('box-flash');
+    boxFlash.classList.toggle('active-flash', detected.category === 'flash' && !flashLocked);
+    boxFlash.classList.toggle('locked', flashLocked);
+
+    const dotFlash = $('dot-flash');
+    dotFlash.className = `dot ${flashLocked ? 'locked' : flashActive ? 'flash' : 'idle'}`;
+
     const flashTimerEl = $('flash-timer');
-    flashTimerEl.textContent = flashActive ? formatDuration(Math.max(0, state.flash.windowEndsAt - now)) : 'Okno gotowe';
-    flashTimerEl.className = `timer ${flashActive ? 'running-flash' : ''}`;
+    if (flashLocked) {
+      flashTimerEl.textContent = `Odblok. za ${formatDuration(state.flash.lockedUntil - now)}`;
+      flashTimerEl.className = 'timer running-lock';
+    } else if (flashActive) {
+      flashTimerEl.textContent = formatDuration(Math.max(0, state.flash.windowEndsAt - now));
+      flashTimerEl.className = 'timer running-flash';
+    } else {
+      flashTimerEl.textContent = 'Okno gotowe';
+      flashTimerEl.className = 'timer';
+    }
+
     $('flash-win-val').textContent = `${state.flash.windowUsed} / ${state.flash.windowLimit}`;
     $('flash-day-val').textContent = `Dzień: ${state.flash.dailyUsed} / ${state.flash.dailyLimit}`;
     updateBar($('flash-bar'), (state.flash.windowUsed / Math.max(1, state.flash.windowLimit)) * 100, 'flash');
 
+    // Render paska długości wątku
+    $('context-title').textContent = `Wątek: ${ctx.turns} ${ctx.turns === 1 ? 'tura' : ctx.turns >= 2 && ctx.turns <= 4 ? 'tury' : 'tur'} (~${ctx.estTokens.toLocaleString('pl-PL')} tok.)`;
+    const weightEl = $('context-weight');
+    weightEl.textContent = `Koszt ${ctx.weight.toFixed(1)}x`;
+    weightEl.className = `context-weight ${ctx.level}`;
+    $('context-pct').textContent = `${ctx.pct}%`;
+    $('context-advice').textContent =
+      ctx.level === 'high'
+        ? 'Długi wątek — rozważ nowy czat'
+        : ctx.level === 'mid'
+        ? 'Średni kontekst — rośnie zużycie'
+        : 'Krótki kontekst — niskie zużycie';
+    updateBar($('context-bar'), ctx.pct, 'flash');
+
+    // Stopka i widok zwinięty
     $('window-info').textContent = `Okno: ${state.windowHours}h`;
     $('midnight-info').textContent = `Reset dnia za ${formatDuration(getMsUntilMidnight())}`;
 
-    $('mini-dot').className = `dot ${detected.category}`;
-    $('mini-text').textContent = `Hydrogen ${state.pro.windowUsed}/${state.pro.windowLimit} · Auto ${state.flash.windowUsed}/${state.flash.windowLimit}`;
+    const activeLocked = detected.category === 'pro' ? proLocked : flashLocked;
+    $('mini-dot').className = `dot ${activeLocked ? 'locked' : detected.category}`;
+    $('mini-text').textContent = `H ${state.pro.windowUsed}/${state.pro.windowLimit} · A ${state.flash.windowUsed}/${state.flash.windowLimit} · ${ctx.weight.toFixed(1)}x`;
   }
 
   $('toggle-collapse').addEventListener('click', (e) => {
@@ -819,10 +1093,14 @@
   }
 
   loadState(() => {
+    scanForRateLimitBanners();
     render(null);
     if (document.body) {
       observer.observe(document.body, { childList: true, subtree: true });
     }
-    setInterval(() => render(null), 1000);
+    setInterval(() => {
+      scanForRateLimitBanners();
+      render(null);
+    }, 1000);
   });
 })();

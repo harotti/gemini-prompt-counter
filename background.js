@@ -14,12 +14,13 @@
     const bucket = state[cat];
     if (!bucket) return;
 
+    const locked = !!(bucket.lockedUntil && bucket.lockedUntil > now);
     const expired = bucket.windowEndsAt && now >= bucket.windowEndsAt;
     const used = expired ? 0 : (bucket.windowUsed || 0);
 
-    chrome.action.setBadgeText({ text: used > 0 ? String(used) : '0' });
+    chrome.action.setBadgeText({ text: locked ? '!' : (used > 0 ? String(used) : '0') });
     chrome.action.setBadgeBackgroundColor({
-      color: cat === 'flash' ? '#1e8e3e' : '#1a73e8'
+      color: locked ? '#d93025' : (cat === 'flash' ? '#1e8e3e' : '#1a73e8')
     });
     if (chrome.action.setBadgeTextColor) {
       chrome.action.setBadgeTextColor({ color: '#ffffff' });
